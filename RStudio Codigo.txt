@@ -1,0 +1,93 @@
+# ==============================================================================
+# PROYECTO FINAL: REGRESIÓN LINEAL MÚLTIPLE EN DUREZA DE ACEROS (SAE/AISI)
+# ==============================================================================
+rm(list = ls())
+
+# 1. BASE DE DATOS EXPERIMENTAL
+datos_acero <- data.frame(
+  Acero = rep(c("SAE_1018", "SAE_1020", "SAE_4140", "SAE_1045", "SAE_1060"), times = 4),
+  Dureza_HB = c(131, 137, 197, 179, 207,
+                134, 143, 202, 183, 212,
+                126, 135, 192, 174, 201,
+                137, 140, 207, 187, 217),
+  Carbono_pct = c(0.18, 0.20, 0.40, 0.45, 0.60,
+                  0.18, 0.21, 0.41, 0.46, 0.61,
+                  0.17, 0.19, 0.39, 0.44, 0.59,
+                  0.19, 0.22, 0.42, 0.48, 0.62),
+  Aleante_dummy = rep(c(0, 0, 1, 0, 0), times = 4),
+  Temp_Temple_C = c(890, 885, 845, 835, 815,
+                    895, 890, 850, 840, 820,
+                    885, 880, 840, 830, 810,
+                    900, 895, 855, 845, 825)
+)
+
+# 2. AJUSTE DEL MODELO MÚLTIPLE
+modelo_final <- lm(Dureza_HB ~ Carbono_pct + Aleante_dummy + Temp_Temple_C,
+                   data = datos_acero)
+resumen <- summary(modelo_final)
+
+cat("============================================================\n")
+cat("1. COEFICIENTES, VALORES P Y BONDAD DE AJUSTE (R^2 AJUSTADA)\n")
+cat("============================================================\n")
+print(round(resumen$coefficients, 5))
+cat("\nR^2 Múltiple: ", round(resumen$r.squared, 5), "\n")
+cat("R^2 Ajustada: ", round(resumen$adj.r.squared, 5), "\n")
+cat("Error Estándar Residual (S):", round(resumen$sigma, 4), "HB\n")
+
+# 3. PRUEBAS DE SUPUESTOS: COLINEALIDAD (VIF), HOMOCEDASTICIDAD Y NORMALIDAD
+calcular_vif <- function(modelo) {
+  X_mat <- model.matrix(modelo)[, -1, drop = FALSE]
+  vifs <- sapply(seq_len(ncol(X_mat)), function(j) {
+    1 / (1 - summary(lm(X_mat[, j] ~ X_mat[, -j, drop = FALSE]))$r.squared)
+  })
+  names(vifs) <- colnames(X_mat)
+  return(vifs)
+}
+
+ajus <- fitted(modelo_final)
+bp_stat <- length(ajus) * summary(lm((residuals(modelo_final)^2) ~ ajus))$r.squared
+bp_pval <- pchisq(bp_stat, df = 1, lower.tail = FALSE)
+sw_test <- shapiro.test(residuals(modelo_final))
+
+cat("\n============================================================\n")
+cat("2. DIAGNÓSTICO DE SUPUESTOS DEL MODELO\n")
+cat("============================================================\n")
+cat("Multicolinealidad (VIF):\n")
+print(round(calcular_vif(modelo_final), 3))
+
+cat("\nHomocedasticidad (Breusch-Pagan): LM =", round(bp_stat, 4), "| p-valor =", round(bp_pval, 4), "\n")
+cat("->", ifelse(bp_pval > 0.05, "CUMPLE homocedasticidad (varianza constante, p > 0.05)\n",
+                 "ALERTA: Posible heterocedasticidad (p <= 0.05)\n"))
+
+cat("\nNormalidad de Residuos (Shapiro-Wilk): W =", round(sw_test$statistic, 4), "| p-valor =", round(sw_test$p.value, 4), "\n")
+cat("->", ifelse(sw_test$p.value > 0.05, "CUMPLE normalidad de residuos (p > 0.05)\n",
+                 "ALERTA: Residuos no normales (p <= 0.05)\n"))
+
+# 4. SIMULADOR DE PREDICCIÓN PARA COMPONENTES MECÁNICOS (95% CONFIANZA)
+predecir_pieza <- function(nombre_pieza, carbono, es_aleado, temp_temple) {
+  datos_pieza <- data.frame(
+    Carbono_pct   = carbono,
+    Aleante_dummy = es_aleado,
+    Temp_Temple_C = temp_temple
+  )
+  pred <- predict(modelo_final, newdata = datos_pieza, interval = "prediction", level = 0.95)
+  cat("------------------------------------------------------------\n")
+  cat("PIEZA:", nombre_pieza, "\n")
+  cat("Parámetros:", carbono, "% C | Aleado:", ifelse(es_aleado == 1, "Sí (Cr-Mo)", "No"),
+      "| Temple:", temp_temple, "°C\n")
+  cat("-> Dureza Estimada (HB):      ", round(pred[1], 1), "HB\n")
+  cat("-> Intervalo Predicción (95%): [", round(pred[2], 1), "a", round(pred[3], 1), "] HB\n")
+}
+
+cat("\n============================================================\n")
+cat("3. SIMULACIÓN DE PREDICCIONES EN PIEZAS NUEVAS\n")
+cat("============================================================\n")
+predecir_pieza("Engrane de transmisión (SAE 1035)", carbono = 0.35, es_aleado = 0, temp_temple = 855)
+predecir_pieza("Flecha estructural aleada (SAE 4130)", carbono = 0.30, es_aleado = 1, temp_temple = 860)
+predecir_pieza("Cuchilla industrial (SAE 1055)", carbono = 0.55, es_aleado = 0, temp_temple = 825)
+cat("------------------------------------------------------------\n")
+
+# 5. GRÁFICAS DE DIAGNÓSTICO
+par(mfrow = c(2, 2))
+plot(modelo_final, which = c(1, 2, 3, 5), cex.main = 0.95)
+par(mfrow = c(1, 1))
